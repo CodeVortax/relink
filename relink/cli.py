@@ -62,7 +62,7 @@ def do_generic(url, quality, out, dry):
 
 
 def do_get(url, quality="best", server=None, out=None, dry=False, cookie=None, retries=None,
-           ytdlp=False):
+           ytdlp=False, json_out=False, progress=True):
     tpl = None if ytdlp else find_template(url, load_templates())
     if not tpl:
         return do_generic(url, quality, out, dry)
@@ -71,8 +71,13 @@ def do_get(url, quality="best", server=None, out=None, dry=False, cookie=None, r
     resolved = eng.resolve(tpl, url, server, quality)
     log(f"{resolved.title or resolved.filename}\n  server: {resolved.server}   "
         f"quality: {resolved.label or quality}")
+    if json_out:
+        print(json.dumps({"url": resolved.url, "filename": resolved.filename,
+                          "server": resolved.server, "label": resolved.label,
+                          "title": resolved.title}, ensure_ascii=False))
     if dry:
-        print(resolved.url)
+        if not json_out:
+            print(resolved.url)
         return 0
 
     dest = pick_dest(out, resolved.filename)
@@ -100,7 +105,7 @@ def do_get(url, quality="best", server=None, out=None, dry=False, cookie=None, r
 
     log(f"saving to: {dest}")
     try:
-        download(get_link, str(dest), log=log)
+        download(get_link, str(dest), log=log, progress=progress)
     except KeyboardInterrupt:
         job["status"] = "paused"
         jobs.save(job)
@@ -118,7 +123,52 @@ def do_get(url, quality="best", server=None, out=None, dry=False, cookie=None, r
 
 
 def cmd_get(a):
-    return do_get(a.url, a.quality, a.server, a.out, a.dry, a.cookie, a.retries, a.ytdlp)
+    return do_get(a.url, a.quality, a.server, a.out, a.dry, a.cookie, a.retries, a.ytdlp,
+                  a.json, not a.no_progress)
+
+
+def cmd_batch(a):
+    path = Path(a.file).expanduser()
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as e:
+        raise ResolveError(f"cannot read {path}: {e}")
+    urls = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
+    if not urls:
+        log(f"no URLs in {path}")
+        return 1
+    code = 0
+    for i, url in enumerate(urls, 1):
+        log(f"--- [{i}/{len(urls)}] {url}")
+        try:
+            code |= do_get(url, a.quality, a.server, a.out, a.dry, a.cookie, a.retries,
+                           a.ytdlp, a.json, not a.no_progress)
+        except (DownloadError, ResolveError, NetError) as e:
+            log(f"failed: {e}")
+            code = 1
+        except KeyboardInterrupt:
+            log("\nstopped")
+            return 130
+    return code
+
+
+def cmd_sites(a):
+    templates = load_templates()
+    if a.json:
+        print(json.dumps([{"name": t.name, "match": t.d.get("match"),
+                           "hosts": sorted(t.hosts()),
+                           "search": bool(t.d.get("search")),
+                           "path": str(t.path) if t.path else None}
+                          for t in templates], ensure_ascii=False, indent=1))
+        return 0
+    for t in templates:
+        hosts = ", ".join(sorted(t.hosts())) or "-"
+        search = "  search" if t.d.get("search") else ""
+        print(f"{t.name:<12} hosts: {hosts}{search}")
+        print(f"    {t.d.get('match')}")
+    if not templates:
+        print("no templates found")
+    return 0
 
 
 def cmd_servers(a):
@@ -140,14 +190,20 @@ def cmd_search(a):
         templates = [t for t in templates if t.name == a.site]
     if not templates:
         raise ResolveError("no template with search" + (f" named {a.site}" if a.site else ""))
-    tpl = templates[0]
-    rows = make_engine(tpl, a.cookie).search(tpl, " ".join(a.query), a.base)
-    if not rows:
-        print("no results")
-    for r in rows:
-        # the title gets its own line so a right-to-left title is never mixed with the id
-        print(f"{r.get('title', '')}\n    {r.get('url', '')}")
-    return 0
+    if not a.all:
+        templates = templates[:1]
+    code = 0
+    for tpl in templates:
+        if len(templates) > 1:
+            print(f"== {tpl.name}")
+        rows = make_engine(tpl, a.cookie).search(tpl, " ".join(a.query), a.base)
+        if not rows:
+            print("no results")
+            code = 1
+        for r in rows:
+            # the title gets its own line so a right-to-left title is never mixed with the id
+            print(f"{r.get('title', '')}\n    {r.get('url', '')}")
+    return code
 
 
 def cmd_web(a):
@@ -245,7 +301,26 @@ def main(argv=None):
     g.add_argument("--cookie", help="e.g. 'cf_clearance=...' if the site shows a challenge")
     g.add_argument("--retries", type=int)
     g.add_argument("--ytdlp", action="store_true", help="skip templates, use yt-dlp for this URL")
+    g.add_argument("--json", action="store_true", help="print the resolved link info as JSON")
+    g.add_argument("--no-progress", action="store_true", help="no live progress line")
     g.set_defaults(fn=cmd_get)
+
+    b = sub.add_parser("batch", help="download every URL in a file (one per line, # comments)")
+    b.add_argument("file")
+    b.add_argument("--quality", default="best")
+    b.add_argument("--server")
+    b.add_argument("--out")
+    b.add_argument("--dry", action="store_true")
+    b.add_argument("--cookie")
+    b.add_argument("--retries", type=int)
+    b.add_argument("--ytdlp", action="store_true")
+    b.add_argument("--json", action="store_true")
+    b.add_argument("--no-progress", action="store_true")
+    b.set_defaults(fn=cmd_batch)
+
+    t = sub.add_parser("sites", help="list the site templates")
+    t.add_argument("--json", action="store_true")
+    t.set_defaults(fn=cmd_sites)
 
     s = sub.add_parser("servers", help="list the servers of a page")
     s.add_argument("url")
@@ -255,6 +330,7 @@ def main(argv=None):
     q = sub.add_parser("search", help="search a site")
     q.add_argument("query", nargs="+")
     q.add_argument("--site", help="template name")
+    q.add_argument("--all", action="store_true", help="search every template that has search")
     q.add_argument("--base", help="site origin, e.g. https://cima.my-cima.net")
     q.add_argument("--cookie")
     q.set_defaults(fn=cmd_search)

@@ -1,0 +1,36 @@
+# Template: archive.org item pages
+# https://archive.org/details/<id>  (or /download/<id>)
+#   -> https://archive.org/metadata/<id>   (public JSON API, no key)
+#   -> https://archive.org/download/<id>/<file>   direct file links
+#
+# This one shows the list steps: json -> filter -> map -> servers. The metadata reply has
+# a "files" list like [{"name": "x.mp4", "size": "…"}, …]; we keep the media names and
+# turn each into a server whose embed is the direct link.
+
+name: archive
+match: '^https?://(?:www\.)?archive\.org/(?:details|download)/(?P<id>[^/?#]+)'
+
+server_priority: [direct]
+
+servers:
+  steps:
+    - get: "https://archive.org/metadata/{id}"
+    - json: {path: files, as: files}
+    - filter:
+        from: files
+        key: name
+        match: '\.(mp4|mkv|webm|m4v|ogv|mp3|m4a|ogg|flac|wav|epub|pdf)$'
+        ignore_case: true
+        as: media
+    - map:
+        from: media
+        as: servers
+        fields:
+          name: direct
+          embed: "https://archive.org/download/{id}/{item.name}"
+
+hosts:
+  direct:
+    steps:
+      - set: {direct: "{embed}"}
+    result: "{direct}"

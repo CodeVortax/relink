@@ -48,16 +48,33 @@ pip install -e .          # installs pyyaml and the `relink` command
 ## Usage
 
 ```bash
+relink sites                              # list the templates and the hosts they know
 relink search the mentalist               # small search API (episodes)
+relink search --all love                  # search every template that has search
 relink servers <episode-url>              # servers on a page and which have an adapter
 relink get <episode-url>                  # best quality, saved to ~/storage/downloads/relink
 relink get <url> --quality low --out ~/storage/downloads
 relink get <url> --dry                    # only print the direct link
+relink get <url> --dry --json             # link, file name, server, quality as JSON
+relink get <url> --no-progress            # quiet progress line
+relink batch urls.txt                    # every URL in a file, one per line (# comments)
 relink list                               # jobs and progress
 relink resume                             # continue unfinished jobs
 ```
 
 If a site shows a Cloudflare challenge, pass the browser's cookie: `--cookie "cf_clearance=..."`.
+
+## Templates that ship with relink
+
+- `templates/mycima.yml` - MyCima episode pages, through the vipserver host, HD and low.
+- `templates/direct.yml` - any URL that already points at a media file: nothing to read,
+  so the downloader's resume/retry does the work.
+- `templates/archive.yml` - archive.org item pages, using its public metadata JSON API.
+
+A template is small step list: `get`, `post`, `form`, `find`, `json`, `filter`, `map`,
+`join`, `choose`, `server`, `set`. A template can define `vars:` (defaults for every step)
+and a host adapter can `extends:` another one to reuse its steps and result.
+`relink/engine.py` documents every step; `relink sites` shows what is loaded.
 
 ## Generic mode (yt-dlp fallback)
 
@@ -122,6 +139,8 @@ Then write the steps in `templates/<site>.yml`. `templates/mycima.yml` is the wo
 - [ ] Series mode: all episodes of a season, next-episode following
 - [x] Generic mode: yt-dlp fallback when no template matches
 - [x] `relink discover`: search, fingerprint, group into families, bundle samples
+- [x] More template steps: `json`, `filter`, `map`, `join`, `server`, `vars`, host `extends`
+- [x] More templates: direct media links, archive.org; `relink sites`, `relink batch`, `--json`
 - [ ] Adapters for the other hosts (mixdrop, abstream, minochinos, hgcloud, bysebuho)
 - [ ] Site analyzer that drafts a template from a family's bundle
 

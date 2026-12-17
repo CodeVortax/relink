@@ -13,11 +13,22 @@ Steps (each list item has exactly one key):
   find: {regex, from, all, dotall, strip, as, required}
                                      regex over `page` (or variable `from`); named groups
                                      become variables, `all` makes a list of dicts under `as`
+  json: {from, path, as}             parse JSON and keep `path` (a.b.0.c) under `as`
+  filter: {from, match, key, as}     keep the list items whose `key` matches a regex
+  map: {from, fields, as}            build a list: one dict per item, fields are text
+                                     with {item.xxx} and {index}
+  join: {from, key, sep, as}         join a list (or one field of its items) into text
   choose: {from, key, prefer, as}    pick one item of a list by quality preference
+  server: {name, embed}             add one server to the `servers` list
   set: {name: "text {var}"}          make variables
+
+Template level:
+  vars: {name: value}               defaults available to every step ({name})
+  hosts: {name: {extends: other}}   a host adapter reuses another one's steps and result
 
 Text values can use {variable} and {a.b}. In regexes the values are escaped.
 """
+import json
 import re
 from html import unescape
 from pathlib import Path
@@ -99,10 +110,35 @@ class Template:
             self.match = re.compile(data["match"])
         except KeyError as e:
             raise TemplateError(f"{path}: missing {e}")
+        self.vars = data.get("vars") or {}
+
+    def _host_entry(self, name, raw, seen=()):
+        """A host adapter, with `extends` merged in: base steps first, then its own,
+        and the base result only when the child does not set one."""
+        entry = raw[name]
+        if not isinstance(entry, dict):
+            raise TemplateError(f"host '{name}' must be a mapping")
+        parent = entry.get("extends")
+        if not parent:
+            return entry
+        if name in seen or len(seen) > 8:
+            raise TemplateError(f"host '{name}': extends loop ({' -> '.join(seen + (name,))})")
+        base_name = next((k for k in raw if k.lower() == str(parent).lower()), None)
+        if base_name is None:
+            raise TemplateError(f"host '{name}' extends unknown host '{parent}'")
+        base = self._host_entry(base_name, raw, seen + (name,))
+        merged = dict(base)
+        merged.update({k: v for k, v in entry.items() if k != "extends"})
+        merged["steps"] = list(base.get("steps") or []) + list(entry.get("steps") or [])
+        return merged
 
     def hosts(self):
-        hosts = self.d.get("hosts") or {}
-        return {k.lower(): v for k, v in hosts.items() if isinstance(v, dict) and v.get("steps")}
+        raw = self.d.get("hosts") or {}
+        out = {}
+        for name, entry in raw.items():
+            if isinstance(entry, dict) and entry.get("steps"):
+                out[name.lower()] = self._host_entry(name, raw)
+        return out
 
 
 def template_dirs():
@@ -224,6 +260,65 @@ class Engine:
         if arg.get("as"):
             ctx[arg["as"]] = row
 
+    def op_json(self, arg, ctx):
+        src = ctx.get(arg.get("from") or "page")
+        try:
+            data = json.loads(src) if isinstance(src, str) else src
+        except ValueError as e:
+            raise ResolveError(f"json: the reply is not JSON ({e})")
+        if arg.get("path"):
+            for part in str(arg["path"]).split("."):
+                if not part:
+                    continue
+                try:
+                    data = data[int(part)] if isinstance(data, list) else data[part]
+                except (KeyError, IndexError, ValueError, TypeError):
+                    raise ResolveError(f"json: no '{arg['path']}' in the reply")
+        if arg.get("as"):
+            ctx[arg["as"]] = data
+        elif isinstance(data, dict):
+            ctx.update(data)              # every field becomes a variable
+        else:
+            raise TemplateError("json: give `as`, or the JSON value must be an object")
+
+    def op_filter(self, arg, ctx):
+        items = ctx.get(arg["from"]) or []
+        pattern = fmt(arg["match"], ctx, escape=True)
+        flags = re.I if arg.get("ignore_case") else 0
+        key = arg.get("key")
+        keep = []
+        for item in items:
+            if key and isinstance(item, dict):
+                text = item.get(key, "")
+            elif isinstance(item, str):
+                text = item
+            else:
+                text = json.dumps(item, ensure_ascii=False)
+            if re.search(pattern, str(text), flags):
+                keep.append(item)
+        ctx[arg.get("as", "filtered")] = keep
+
+    def op_map(self, arg, ctx):
+        items = ctx.get(arg["from"]) or []
+        fields = arg.get("fields") or {}
+        out = []
+        for i, item in enumerate(items):
+            sub = {**ctx, "item": item, "index": i}
+            out.append({k: fmt(str(v), sub) for k, v in fields.items()})
+        ctx[arg.get("as", "mapped")] = out
+
+    def op_join(self, arg, ctx):
+        items = ctx.get(arg["from"]) or []
+        key, sep = arg.get("key"), arg.get("sep", ", ")
+        vals = [str(i.get(key, "")) if key and isinstance(i, dict) else str(i) for i in items]
+        ctx[arg.get("as", "joined")] = sep.join(vals)
+
+    def op_server(self, arg, ctx):
+        ctx.setdefault("servers", []).append({
+            "name": fmt(str(arg.get("name", "direct")), ctx),
+            "embed": fmt(str(arg.get("embed", "")), ctx),
+        })
+
     def op_choose(self, arg, ctx):
         items = ctx.get(arg["from"]) or []
         if not items:
@@ -248,7 +343,7 @@ class Engine:
         m = tpl.match.search(url)
         if not m:
             raise ResolveError(f"{url} does not match template '{tpl.name}'")
-        return {"url": url, "origin": origin_of(url), **m.groupdict()}
+        return {"url": url, "origin": origin_of(url), **tpl.vars, **m.groupdict()}
 
     def servers(self, tpl, url):
         ctx = self.base_ctx(tpl, url)

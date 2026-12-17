@@ -1,0 +1,21 @@
+# Template: direct media URLs
+# Some links already point at a file (a CDN link, a podcast, a mirror): …/movie.mp4?token=…
+# There is no page to read, so this template makes one server out of the URL itself and
+# lets the downloader do the useful part: resume, retry and Range requests.
+#
+#   relink get "https://cdn.example.com/a/movie.mp4?sig=..."
+
+name: direct
+match: '^https?://[^?\s#]+\.(?P<ext>mp4|mkv|webm|m4v|mov|ts|m3u8|mp3|m4a|ogg|oga|opus|flac|wav)(?:\?[^#\s]*)?(?:#.*)?$'
+
+server_priority: [direct]
+
+servers:
+  steps:
+    - server: {name: direct, embed: "{url}"}
+
+hosts:
+  direct:
+    steps:
+      - set: {direct: "{embed}"}
+    result: "{direct}"
