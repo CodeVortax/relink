@@ -86,6 +86,7 @@ def download(get_link, dest, *, log=print, stall=45, max_idle_refresh=4,
         try:
             resp = opener.open(Request(safe_url(link.url), headers=headers), timeout=stall)
         except HTTPError as e:
+            e.close()
             if e.code == 416:
                 cr = e.headers.get("Content-Range") or ""
                 if offset and cr.endswith("/" + str(offset)):

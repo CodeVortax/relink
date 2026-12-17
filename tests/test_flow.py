@@ -38,6 +38,7 @@ class Flow(unittest.TestCase):
 
     def run_site(self, mode):
         server, state, port = fake_site.start(mode)
+        self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         local_template_dir(self.tmp, port)
         self.url = f"http://127.0.0.1:{port}/play.php?vid={fake_site.VID}"

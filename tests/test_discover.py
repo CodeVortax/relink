@@ -69,6 +69,12 @@ def start_site(theme="cimaclub"):
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
 
+def stop(srv):
+    """shutdown() stops serve_forever but leaves the listening socket open."""
+    srv.shutdown()
+    srv.server_close()
+
+
 class Parsers(unittest.TestCase):
     def test_exclude(self):
         self.assertTrue(discover.excluded("https://en.wikipedia.org/wiki/X"))
@@ -123,7 +129,7 @@ class Discovery(unittest.TestCase):
 
     def tearDown(self):
         for s in (self.s1, self.s2, self.s3):
-            s.shutdown()
+            stop(s)
 
     def test_fingerprint(self):
         fp = discover.fingerprint(Client(retries=1, timeout=5), self.o1)

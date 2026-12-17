@@ -156,6 +156,7 @@ class Server(unittest.TestCase):
             self.assertIn("usage", json.load(urlopen(base + "/")))
         finally:
             srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

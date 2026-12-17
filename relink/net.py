@@ -73,14 +73,17 @@ class Client:
                     resp = self.opener.open(req, timeout=self.timeout)
                 except HTTPError as e:
                     resp = e
-                raw = resp.read()
-                enc = (resp.headers.get("Content-Encoding") or "").lower()
-                if enc == "gzip":
-                    raw = gzip.decompress(raw)
-                elif enc == "deflate":
-                    raw = zlib.decompress(raw)
-                status = getattr(resp, "status", None) or resp.code
-                out = Response(status, resp.geturl(), resp.headers, raw)
+                try:
+                    raw = resp.read()
+                    enc = (resp.headers.get("Content-Encoding") or "").lower()
+                    if enc == "gzip":
+                        raw = gzip.decompress(raw)
+                    elif enc == "deflate":
+                        raw = zlib.decompress(raw)
+                    status = getattr(resp, "status", None) or resp.code
+                    out = Response(status, resp.geturl(), resp.headers, raw)
+                finally:
+                    resp.close()               # an HTTPError keeps its socket open too
                 if status in (403, 503) and b"Just a moment" in raw[:4000]:
                     raise Blocked(
                         "Cloudflare challenge. Open the site in your browser, copy the "
