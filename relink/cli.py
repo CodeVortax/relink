@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, discover, generic, jobs, search_api
+from . import __version__, discover, generic, hls, jobs, search_api, text
 from .download import DownloadError, download, human
 from .engine import Engine, ResolveError, TemplateError, find_template, load_templates
 from .net import Blocked, Client, NetError
@@ -14,6 +14,12 @@ MEDIA_EXT = {".mp4", ".mkv", ".webm", ".ts", ".avi"}
 
 def log(msg):
     print(msg, file=sys.stderr, flush=True)
+
+
+def rtl_arg(p):
+    """--rtl / --no-rtl on a subcommand (default: auto, see relink/text.py)."""
+    p.add_argument("--rtl", action=argparse.BooleanOptionalAction, default=None,
+                   help="RTL-friendly output for Arabic/Hebrew titles (default: auto)")
 
 
 def make_engine(tpl, cookie=None, retries=None):
@@ -69,7 +75,8 @@ def do_get(url, quality="best", server=None, out=None, dry=False, cookie=None, r
     eng = make_engine(tpl, cookie, retries)
     log(f"site: {tpl.name}")
     resolved = eng.resolve(tpl, url, server, quality)
-    log(f"{resolved.title or resolved.filename}\n  server: {resolved.server}   "
+    title = text.out(resolved.title) if resolved.title else resolved.filename
+    log(f"{title}\n  server: {resolved.server}   "
         f"quality: {resolved.label or quality}")
     if json_out:
         print(json.dumps({"url": resolved.url, "filename": resolved.filename,
@@ -105,13 +112,17 @@ def do_get(url, quality="best", server=None, out=None, dry=False, cookie=None, r
 
     log(f"saving to: {dest}")
     try:
-        download(get_link, str(dest), log=log, progress=progress)
+        if hls.is_hls(resolved.url):
+            log("HLS playlist: downloading the segments")
+            hls.download(get_link, str(dest), quality=quality, log=log, progress=progress)
+        else:
+            download(get_link, str(dest), log=log, progress=progress)
     except KeyboardInterrupt:
         job["status"] = "paused"
         jobs.save(job)
         log("\nstopped. Run the same command or `relink resume` to continue.")
         return 130
-    except (DownloadError, ResolveError, NetError) as e:
+    except (DownloadError, ResolveError, NetError, hls.HlsError) as e:
         job["status"] = "failed"
         job["error"] = str(e)
         jobs.save(job)
@@ -143,7 +154,7 @@ def cmd_batch(a):
         try:
             code |= do_get(url, a.quality, a.server, a.out, a.dry, a.cookie, a.retries,
                            a.ytdlp, a.json, not a.no_progress)
-        except (DownloadError, ResolveError, NetError) as e:
+        except (DownloadError, ResolveError, NetError, hls.HlsError) as e:
             log(f"failed: {e}")
             code = 1
         except KeyboardInterrupt:
@@ -177,7 +188,7 @@ def cmd_servers(a):
         raise ResolveError("no template matches this URL")
     ctx, servers = make_engine(tpl, a.cookie).servers(tpl, a.url)
     hosts = tpl.hosts()
-    print(ctx.get("title", "").strip() or a.url)
+    print(text.out(ctx.get("title", "").strip() or a.url))
     for s in servers:
         ok = "supported" if s["name"].lower() in hosts else "no adapter yet"
         print(f"  {s['name']:<12} {ok:<15} {s['embed']}")
@@ -202,7 +213,7 @@ def cmd_search(a):
             code = 1
         for r in rows:
             # the title gets its own line so a right-to-left title is never mixed with the id
-            print(f"{r.get('title', '')}\n    {r.get('url', '')}")
+            print(f"{text.out(r.get('title', ''))}\n    {r.get('url', '')}")
     return code
 
 
@@ -224,9 +235,9 @@ def cmd_web(a):
         return 0
     for i, r in enumerate(out["results"], 1):
         # the title gets its own line so a right-to-left title is never mixed with the URL
-        print(f"{i}. {r['title']}\n   {r['url']}  [{','.join(r['engines'])}]")
+        print(f"{i}. {text.out(r['title'])}\n   {r['url']}  [{','.join(r['engines'])}]")
         if r["snippet"] and not a.short:
-            print(f"   {r['snippet']}")
+            print(f"   {text.out(r['snippet'])}")
     for name, st in out["engines"].items():
         if not st["ok"]:
             log(f"{name}: {st['error']}")
@@ -268,7 +279,7 @@ def cmd_list(a):
             continue
         part = Path(j["dest"] + ".part")
         size = f"  {human(part.stat().st_size)} so far" if part.exists() else ""
-        print(f"{j['id']}  {j['status']:<11} {Path(j['dest']).name}{size}")
+        print(f"{j['id']}  {j['status']:<11} {text.out(Path(j['dest']).name)}{size}")
     return 0
 
 
@@ -281,7 +292,7 @@ def cmd_resume(a):
         try:
             code |= do_get(j["url"], j["quality"], j.get("server"), j["dest"], cookie=a.cookie,
                            ytdlp=j.get("engine") == "ytdlp")
-        except (DownloadError, ResolveError, NetError) as e:
+        except (DownloadError, ResolveError, NetError, hls.HlsError) as e:
             log(f"failed: {e}")
             code = 1
     return code
@@ -303,6 +314,7 @@ def main(argv=None):
     g.add_argument("--ytdlp", action="store_true", help="skip templates, use yt-dlp for this URL")
     g.add_argument("--json", action="store_true", help="print the resolved link info as JSON")
     g.add_argument("--no-progress", action="store_true", help="no live progress line")
+    rtl_arg(g)
     g.set_defaults(fn=cmd_get)
 
     b = sub.add_parser("batch", help="download every URL in a file (one per line, # comments)")
@@ -316,6 +328,7 @@ def main(argv=None):
     b.add_argument("--ytdlp", action="store_true")
     b.add_argument("--json", action="store_true")
     b.add_argument("--no-progress", action="store_true")
+    rtl_arg(b)
     b.set_defaults(fn=cmd_batch)
 
     t = sub.add_parser("sites", help="list the site templates")
@@ -325,6 +338,7 @@ def main(argv=None):
     s = sub.add_parser("servers", help="list the servers of a page")
     s.add_argument("url")
     s.add_argument("--cookie")
+    rtl_arg(s)
     s.set_defaults(fn=cmd_servers)
 
     q = sub.add_parser("search", help="search a site")
@@ -333,6 +347,7 @@ def main(argv=None):
     q.add_argument("--all", action="store_true", help="search every template that has search")
     q.add_argument("--base", help="site origin, e.g. https://cima.my-cima.net")
     q.add_argument("--cookie")
+    rtl_arg(q)
     q.set_defaults(fn=cmd_search)
 
     w = sub.add_parser("web", help="search the web (google, ddg, bing, brave, mojeek), merged")
@@ -347,6 +362,7 @@ def main(argv=None):
     w.add_argument("--short", action="store_true", help="titles and links only")
     w.add_argument("--serve", action="store_true", help="run a local JSON API instead")
     w.add_argument("--port", type=int, default=8765)
+    rtl_arg(w)
     w.set_defaults(fn=cmd_web)
 
     d = sub.add_parser("discover", help="find and study sites so templates can be written")
@@ -363,17 +379,21 @@ def main(argv=None):
     d.add_argument("--cookie")
     d.set_defaults(fn=cmd_discover)
 
-    sub.add_parser("list", help="show jobs").set_defaults(fn=cmd_list)
+    lp = sub.add_parser("list", help="show jobs")
+    rtl_arg(lp)
+    lp.set_defaults(fn=cmd_list)
     r = sub.add_parser("resume", help="continue unfinished jobs")
     r.add_argument("--cookie")
+    rtl_arg(r)
     r.set_defaults(fn=cmd_resume)
 
     a = ap.parse_args(argv)
+    text.set_mode(getattr(a, "rtl", None))
     try:
         return a.fn(a)
     except Blocked as e:
         log(f"blocked: {e}")
-    except (TemplateError, ResolveError, NetError, DownloadError) as e:
+    except (TemplateError, ResolveError, NetError, DownloadError, hls.HlsError) as e:
         log(f"error: {e}")
     except KeyboardInterrupt:
         log("\nstopped")

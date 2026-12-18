@@ -152,6 +152,20 @@ class ShippedTemplates(unittest.TestCase):
         self.assertEqual(t.name, "direct")
         self.assertIsNone(find_template("https://example.com/page", load_templates()))
 
+    def test_noorplay_template_offline(self):
+        data = yaml.safe_load((ROOT / "templates" / "noorplay.yml").read_text(encoding="utf-8"))
+        t = Template(data)
+        watch = ('<html><head><title>مسلسل تجريبي</title></head><body>'
+                 '<div data-embed-url="//player.mangomolo.com/v1/video?id=1&amp;user_id=2">'
+                 '</div></body></html>')
+        player = ('<script>var source = [{ src: '
+                  '"https://cdn.test/x/playlist.m3u8?sign=1&amp;t=2" }];</script>')
+        c = FakeClient({"noorplay.com/ar/show/1": watch, "player.mangomolo.com": player})
+        r = Engine(c).resolve(t, "https://noorplay.com/ar/show/1/slug")
+        self.assertEqual(r.url, "https://cdn.test/x/playlist.m3u8?sign=1&t=2")
+        self.assertEqual(r.filename, "مسلسل تجريبي.ts")
+        self.assertEqual(r.server, "mangomolo")
+
     def test_archive_template_against_metadata_api(self):
         data = yaml.safe_load((ROOT / "templates" / "archive.yml").read_text(encoding="utf-8"))
         t = Template(data)

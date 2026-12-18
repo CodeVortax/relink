@@ -64,12 +64,31 @@ relink resume                             # continue unfinished jobs
 
 If a site shows a Cloudflare challenge, pass the browser's cookie: `--cookie "cf_clearance=..."`.
 
+## Arabic / RTL terminals
+
+Arabic and Hebrew titles stay in logical order (so copying them is correct) and every title
+gets its own line. In RTL mode they are wrapped in Unicode directional isolates, which
+bidi-aware terminals (RtlTerminal-style terminals, mlterm, patched Windows Terminal) honour
+and others simply ignore. Mode: `--rtl` / `--no-rtl` on `get`, `batch`, `servers`, `search`,
+`web`, `list`, `resume`; or `RELINK_RTL=1`; auto when the locale is Arabic/Hebrew/Persian/Urdu
+or `RTL_TERM` is set.
+
+```bash
+relink --rtl search "the mentalist" --site mycima
+RELINK_RTL=1 relink web مسلسل ذا مينتاليست
+```
+
 ## Templates that ship with relink
 
 - `templates/mycima.yml` - MyCima episode pages, through the vipserver host, HD and low.
+- `templates/noorplay.yml` - Noorplay show pages, through the mangomolo player (HLS).
 - `templates/direct.yml` - any URL that already points at a media file: nothing to read,
   so the downloader's resume/retry does the work.
 - `templates/archive.yml` - archive.org item pages, using its public metadata JSON API.
+
+HLS (`.m3u8`) links are downloaded segment by segment (`relink/hls.py`): the best/hd/low
+variant is picked, a `.part` file is resumed by segment after the playlist is refreshed,
+and the result is saved as `.ts` (playable in VLC, mpv, ...).
 
 A template is small step list: `get`, `post`, `form`, `find`, `json`, `filter`, `map`,
 `join`, `choose`, `server`, `set`. A template can define `vars:` (defaults for every step)
@@ -140,7 +159,9 @@ Then write the steps in `templates/<site>.yml`. `templates/mycima.yml` is the wo
 - [x] Generic mode: yt-dlp fallback when no template matches
 - [x] `relink discover`: search, fingerprint, group into families, bundle samples
 - [x] More template steps: `json`, `filter`, `map`, `join`, `server`, `vars`, host `extends`
-- [x] More templates: direct media links, archive.org; `relink sites`, `relink batch`, `--json`
+- [x] More templates: direct media links, archive.org, Noorplay; `relink sites`, `relink batch`, `--json`
+- [x] HLS (`.m3u8`) downloads with per-segment resume (`relink/hls.py`)
+- [x] RTL-friendly output for Arabic/Hebrew terminals (`--rtl`, `RELINK_RTL=1`, auto locale)
 - [ ] Adapters for the other hosts (mixdrop, abstream, minochinos, hgcloud, bysebuho)
 - [ ] Site analyzer that drafts a template from a family's bundle
 

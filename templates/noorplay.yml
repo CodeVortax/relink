@@ -1,0 +1,41 @@
+# Template: noorplay.com
+# https://noorplay.com/ar/show/<id>/<slug>
+#   -> data-embed-url="//player.mangomolo.com/v1/video?..."   (embed)
+#   -> player page: a signed HLS playlist (.m3u8)
+#   -> relink/hls.py downloads the segments of the chosen quality.
+# The signature in the playlist expires, so a resumed download asks the page again.
+
+name: noorplay
+match: '^https?://(?:www\.)?noorplay\.com/(?P<lang>[a-z]{2})/show/(?P<show>\d+)(?:/[^?#]*)?(?:[?#].*)?$'
+
+request:
+  retries: 5
+  timeout: 60
+
+server_priority: [mangomolo]
+
+servers:
+  steps:
+    - get: "{url}"
+    - find:
+        regex: '<title>(?P<title>.*?)</title>'
+        dotall: true
+        strip: [title]
+        required: false
+    - find:
+        regex: 'data-embed-url="(?P<embed>(?:https?:)?//player\.mangomolo\.com/[^"]+)"'
+        all: true
+        as: embeds
+    - map:
+        from: embeds
+        as: servers
+        fields: {name: mangomolo, embed: "{item.embed}"}
+
+hosts:
+  mangomolo:
+    steps:
+      - get: {url: "{embed}", referer: "{url}"}
+      # the player sets source = [{ src: "https://…cdn…/playlist.m3u8?sign=…" }]
+      - find:
+          regex: '(?P<direct>https?://[^"''\s<>]+\.m3u8[^"''\s<>]*)'
+    result: "{direct}"

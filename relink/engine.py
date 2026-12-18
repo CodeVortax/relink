@@ -369,8 +369,10 @@ class Engine:
         for s in usable:
             base = dict(base_keys)
             base.update(s)
+            if str(base.get("embed", "")).startswith("//"):
+                base["embed"] = "https:" + base["embed"]     # protocol-relative embed
             base["quality"] = quality
-            base["embed_origin"] = origin_of(s["embed"])
+            base["embed_origin"] = origin_of(base["embed"])
             try:
                 return self._host(hosts[s["name"].lower()], base, s["name"])
             except (ResolveError, NetError) as e:
@@ -383,6 +385,11 @@ class Engine:
         self.run(host["steps"], ctx)
         direct = fmt(host["result"], ctx)
         filename = clean_filename(unquote(urlsplit(direct).path.rsplit("/", 1)[-1]))
+        if not filename or filename.endswith(".m3u8"):
+            # a playlist is not a file: name it after the page title (or the playlist), as .ts
+            stem = filename.rsplit(".", 1)[0] if filename else ""
+            title = clean_filename(strip_tags(ctx.get("title", "")))
+            filename = (title or stem or ctx.get("vid") or "video") + ".ts"
         filename = filename or f"{ctx.get('vid', 'video')}.mp4"
         pick = ctx.get("pick") or {}
         return Resolved(direct, filename, name, pick.get("label", ""), ctx.get("page_url"),
