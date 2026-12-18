@@ -57,12 +57,19 @@ relink get <url> --quality low --out ~/storage/downloads
 relink get <url> --dry                    # only print the direct link
 relink get <url> --dry --json             # link, file name, server, quality as JSON
 relink get <url> --no-progress            # quiet progress line
+relink get <url> --cookies cookies.txt    # browser cookies (Cloudflare, logins)
+relink get <url> --user-agent "Mozilla/5.0 ..."
 relink batch urls.txt                    # every URL in a file, one per line (# comments)
 relink list                               # jobs and progress
 relink resume                             # continue unfinished jobs
 ```
 
-If a site shows a Cloudflare challenge, pass the browser's cookie: `--cookie "cf_clearance=..."`.
+If a site shows a Cloudflare challenge, give relink the browser's cookies and the same
+User-Agent: `--cookies cookies.txt` (Netscape `cookies.txt` or a JSON export from
+Cookie-Editor), or `--cookie "cf_clearance=..." --user-agent "Mozilla/5.0 ..."`.
+Cloudflare ties `cf_clearance` to the browser's User-Agent, so a mismatch still gets the
+challenge. The same flags work on `get`, `batch`, `servers`, `search`, `web`, `discover`
+and `resume`.
 
 ## Arabic / RTL terminals
 
@@ -171,6 +178,7 @@ Then write the steps in `templates/<site>.yml`. `templates/mycima.yml` is the wo
 - [x] RTL-friendly output for Arabic/Hebrew terminals (`--rtl`, `RELINK_RTL=1`, auto locale)
 - [x] discover reads sitemaps, detects HLS players, samples player pages
 - [x] yt-dlp passthrough: cookies, extra arguments, `--fallback-ytdlp`
+- [x] Cloudflare-aware client: challenge detection, cookie files, User-Agent override
 - [ ] Adapters for the other hosts (mixdrop, abstream, minochinos, hgcloud, bysebuho)
 - [ ] Site analyzer that drafts a template from a family's bundle
 

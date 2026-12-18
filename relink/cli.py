@@ -8,7 +8,7 @@ from pathlib import Path
 from . import __version__, discover, generic, hls, jobs, search_api, text
 from .download import DownloadError, download, human
 from .engine import Engine, ResolveError, TemplateError, find_template, load_templates
-from .net import Blocked, Client, NetError
+from .net import Blocked, Client, NetError, cookies_from_file
 
 MEDIA_EXT = {".mp4", ".mkv", ".webm", ".ts", ".avi"}
 
@@ -28,11 +28,24 @@ def extra_args(text):
     return tuple(shlex.split(text)) if text else ()
 
 
-def make_engine(tpl, cookie=None, retries=None):
+def make_engine(tpl, cookie=None, retries=None, cookies=None, user_agent=None, url=None):
     req = tpl.d.get("request") or {}
     client = Client(headers=req.get("headers"), timeout=req.get("timeout", 60),
-                    retries=retries or req.get("retries", 5), cookie=cookie, log=log)
+                    retries=retries or req.get("retries", 5),
+                    cookie=cookie_header(cookie, cookies, url), user_agent=user_agent, log=log)
     return Engine(client, log)
+
+
+def cookie_header(cookie=None, cookies=None, url=None):
+    """--cookie plus the browser cookies in --cookies, as one Cookie header."""
+    more = cookies_from_file(cookies, url) if cookies else ""
+    return "; ".join(x for x in (cookie, more) if x)
+
+
+def net_arg(p):
+    p.add_argument("--cookies", help="cookies file (Netscape cookies.txt or a JSON export)")
+    p.add_argument("--user-agent", help="override the User-Agent (Cloudflare ties "
+                                       "cf_clearance to the browser's UA)")
 
 
 def default_outdir():
@@ -74,12 +87,14 @@ def do_generic(url, quality, out, dry, cookie=None, extra=()):
 
 
 def do_get(url, quality="best", server=None, out=None, dry=False, cookie=None, retries=None,
-           ytdlp=False, json_out=False, progress=True, fallback=False, ytdlp_args=()):
+           ytdlp=False, json_out=False, progress=True, fallback=False, ytdlp_args=(),
+           cookies=None, user_agent=None):
     extra = tuple(ytdlp_args or ())
+    header = cookie_header(cookie, cookies, url)
     tpl = None if ytdlp else find_template(url, load_templates())
     if not tpl:
-        return do_generic(url, quality, out, dry, cookie, extra)
-    eng = make_engine(tpl, cookie, retries)
+        return do_generic(url, quality, out, dry, header, extra)
+    eng = make_engine(tpl, cookie, retries, cookies, user_agent, url)
     log(f"site: {tpl.name}")
     try:
         resolved = eng.resolve(tpl, url, server, quality)
@@ -87,7 +102,7 @@ def do_get(url, quality="best", server=None, out=None, dry=False, cookie=None, r
         if not fallback:
             raise
         log(f"template failed ({e}); falling back to yt-dlp")
-        return do_generic(url, quality, out, dry, cookie, extra)
+        return do_generic(url, quality, out, dry, header, extra)
     title = text.out(resolved.title) if resolved.title else resolved.filename
     log(f"{title}\n  server: {resolved.server}   "
         f"quality: {resolved.label or quality}")
@@ -148,7 +163,8 @@ def do_get(url, quality="best", server=None, out=None, dry=False, cookie=None, r
 
 def cmd_get(a):
     return do_get(a.url, a.quality, a.server, a.out, a.dry, a.cookie, a.retries, a.ytdlp,
-                  a.json, not a.no_progress, a.fallback_ytdlp, extra_args(a.ytdlp_args))
+                  a.json, not a.no_progress, a.fallback_ytdlp, extra_args(a.ytdlp_args),
+                  a.cookies, a.user_agent)
 
 
 def cmd_batch(a):
@@ -167,7 +183,7 @@ def cmd_batch(a):
         try:
             code |= do_get(url, a.quality, a.server, a.out, a.dry, a.cookie, a.retries,
                            a.ytdlp, a.json, not a.no_progress, a.fallback_ytdlp,
-                           extra_args(a.ytdlp_args))
+                           extra_args(a.ytdlp_args), a.cookies, a.user_agent)
         except (DownloadError, ResolveError, NetError, hls.HlsError) as e:
             log(f"failed: {e}")
             code = 1
@@ -200,7 +216,8 @@ def cmd_servers(a):
     tpl = find_template(a.url, load_templates())
     if not tpl:
         raise ResolveError("no template matches this URL")
-    ctx, servers = make_engine(tpl, a.cookie).servers(tpl, a.url)
+    ctx, servers = make_engine(tpl, a.cookie, cookies=a.cookies,
+                               user_agent=a.user_agent, url=a.url).servers(tpl, a.url)
     hosts = tpl.hosts()
     print(text.out(ctx.get("title", "").strip() or a.url))
     for s in servers:
@@ -221,7 +238,8 @@ def cmd_search(a):
     for tpl in templates:
         if len(templates) > 1:
             print(f"== {tpl.name}")
-        rows = make_engine(tpl, a.cookie).search(tpl, " ".join(a.query), a.base)
+        rows = make_engine(tpl, a.cookie, cookies=a.cookies, user_agent=a.user_agent,
+                   url=a.base).search(tpl, " ".join(a.query), a.base)
         if not rows:
             print("no results")
             code = 1
@@ -242,8 +260,12 @@ def cmd_web(a):
         return 0
     if not a.query:
         raise ResolveError("give a query, or use --serve")
+    client = None
+    if a.cookie or a.cookies or a.user_agent:
+        client = Client(timeout=20, retries=2, cookie=cookie_header(a.cookie, a.cookies),
+                        user_agent=a.user_agent)
     out = search_api.search(" ".join(a.query), a.engine or search_api.DEFAULT, a.pages,
-                            a.lang, a.region, a.limit)
+                            a.lang, a.region, a.limit, client=client)
     if a.json:
         print(json.dumps(out, ensure_ascii=False, indent=1))
         return 0
@@ -272,7 +294,8 @@ def cmd_discover(a):
     sites = [s if "://" in s else "https://" + s for s in sites]
     if not queries and not sites:
         raise ResolveError("give something to search (a title or words) or sites with --site/--urls")
-    client = Client(timeout=25, retries=2, cookie=a.cookie)
+    client = Client(timeout=25, retries=2, cookie=cookie_header(a.cookie, a.cookies),
+                    user_agent=a.user_agent)
     res = discover.run(client, a.out, queries, sites, a.engine, a.top, a.probe_query, a.refresh, log)
     fps = res["fingerprints"]
     print(f"\n{len(fps)} sites studied, {sum(1 for f in fps if f.get('ok'))} reachable")
@@ -305,7 +328,8 @@ def cmd_resume(a):
         log(f"--- resuming {Path(j['dest']).name}")
         try:
             code |= do_get(j["url"], j["quality"], j.get("server"), j["dest"], cookie=a.cookie,
-                           ytdlp=j.get("engine") == "ytdlp", fallback=a.fallback_ytdlp)
+                           ytdlp=j.get("engine") == "ytdlp", fallback=a.fallback_ytdlp,
+                           cookies=a.cookies, user_agent=a.user_agent)
         except (DownloadError, ResolveError, NetError, hls.HlsError) as e:
             log(f"failed: {e}")
             code = 1
@@ -332,6 +356,7 @@ def main(argv=None):
     g.add_argument("--json", action="store_true", help="print the resolved link info as JSON")
     g.add_argument("--no-progress", action="store_true", help="no live progress line")
     rtl_arg(g)
+    net_arg(g)
     g.set_defaults(fn=cmd_get)
 
     b = sub.add_parser("batch", help="download every URL in a file (one per line, # comments)")
@@ -348,6 +373,7 @@ def main(argv=None):
     b.add_argument("--json", action="store_true")
     b.add_argument("--no-progress", action="store_true")
     rtl_arg(b)
+    net_arg(b)
     b.set_defaults(fn=cmd_batch)
 
     t = sub.add_parser("sites", help="list the site templates")
@@ -358,6 +384,7 @@ def main(argv=None):
     s.add_argument("url")
     s.add_argument("--cookie")
     rtl_arg(s)
+    net_arg(s)
     s.set_defaults(fn=cmd_servers)
 
     q = sub.add_parser("search", help="search a site")
@@ -367,6 +394,7 @@ def main(argv=None):
     q.add_argument("--base", help="site origin, e.g. https://cima.my-cima.net")
     q.add_argument("--cookie")
     rtl_arg(q)
+    net_arg(q)
     q.set_defaults(fn=cmd_search)
 
     w = sub.add_parser("web", help="search the web (google, ddg, bing, brave, mojeek), merged")
@@ -382,6 +410,7 @@ def main(argv=None):
     w.add_argument("--serve", action="store_true", help="run a local JSON API instead")
     w.add_argument("--port", type=int, default=8765)
     rtl_arg(w)
+    net_arg(w)
     w.set_defaults(fn=cmd_web)
 
     d = sub.add_parser("discover", help="find and study sites so templates can be written")
@@ -396,6 +425,7 @@ def main(argv=None):
     d.add_argument("--out", default="relink-discover", help="work folder (default relink-discover)")
     d.add_argument("--refresh", action="store_true", help="study again, ignore saved results")
     d.add_argument("--cookie")
+    net_arg(d)
     d.set_defaults(fn=cmd_discover)
 
     lp = sub.add_parser("list", help="show jobs")
@@ -405,6 +435,7 @@ def main(argv=None):
     r.add_argument("--cookie")
     r.add_argument("--fallback-ytdlp", action="store_true")
     rtl_arg(r)
+    net_arg(r)
     r.set_defaults(fn=cmd_resume)
 
     a = ap.parse_args(argv)

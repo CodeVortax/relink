@@ -234,6 +234,17 @@ class Generic(unittest.TestCase):
         self.assertIn("--embed-subs", a)
         self.assertIn("--write-info-json", a)
 
+    def test_cookies_file_reaches_ytdlp_for_its_domain_only(self):
+        ck = Path(self.tmp) / "cookies.txt"
+        ck.write_text("# Netscape HTTP Cookie File\n"
+                      ".example.org\tTRUE\t/\tFALSE\t0\tcf_clearance\tabc\n"
+                      ".other.com\tTRUE\t/\tFALSE\t0\ttracker\tno\n", encoding="utf-8")
+        code = cli.main(["get", "https://example.org/v", "--out", str(self.out),
+                         "--cookies", str(ck)])
+        self.assertEqual(code, 0)
+        self.assertIn("Cookie: cf_clearance=abc", self.args())
+        self.assertNotIn("tracker=no", self.args())
+
     def test_fallback_to_ytdlp_when_template_fails(self):
         tdir = Path(self.tmp) / "templates"
         tdir.mkdir()
