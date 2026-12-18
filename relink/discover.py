@@ -52,7 +52,17 @@ KNOWN_HOSTS = [
     "streamwish", "vidhide", "upstream", "ok.ru", "mp4upload", "vidoza", "supervideo",
     "lulustream", "streamsb", "sbembed", "krakenfiles", "gofile", "pixeldrain",
     "1fichier", "mega.nz", "drive.google", "cloudvideo", "fembed", "jwplayer",
+    "mangomolo", "vidsrc", "2embed", "multiembed", "embed.su", "vidlink", "vixcloud",
 ]
+
+# markers that the page really plays video, even when no iframe is there (HLS players)
+MEDIA_HINTS = ("m3u8", "application/vnd.apple.mpegurl", ".mp4", ".mpd", "dash+xml")
+
+# a URL in a sitemap that looks like something to watch or download
+SITEMAP_MEDIA_RE = re.compile(
+    r"\.(?:mp4|mkv|webm|m3u8|mpd|ts)(?:\?|$)|/(?:watch|play|episode|ep-|download|video|movie)/",
+    re.I)
+SITEMAP_CAP = 3          # sitemap documents read per site (robots.txt + /sitemap.xml + children)
 
 WATCH_RE = re.compile(
     r"watch|episode|season|series|movie|film|/play|/vid|stream|show|anime|"
@@ -199,6 +209,43 @@ def known_hosts(html):
     return sorted({k.strip(".") for k in KNOWN_HOSTS if k in low})
 
 
+def media_hints(html):
+    """Video markers in the page itself (an HLS player often has no iframe)."""
+    low = html.lower()
+    return sorted({h for h in MEDIA_HINTS if h in low})
+
+
+def sitemap_urls(client, origin, max_maps=SITEMAP_CAP):
+    """URLs listed in robots.txt sitemaps or /sitemap.xml, following one level of index.
+
+    Sitemaps often know every episode page even when the home page is empty and search
+    engines do not index the site. Read at most max_maps documents, never fail the site.
+    """
+    queue = [urljoin(origin, "/sitemap.xml")]
+    try:
+        robots = client.request(urljoin(origin, "/robots.txt")).text
+        queue = [urljoin(origin, u) for u in re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots)] + queue
+    except (NetError, Blocked):
+        pass
+    seen, found, maps = set(), [], 0
+    while queue and maps < max_maps:
+        url = queue.pop(0)
+        if url in seen:
+            continue
+        seen.add(url)
+        try:
+            text = client.request(url).text
+        except (NetError, Blocked):
+            continue
+        maps += 1
+        locs = re.findall(r"<loc>\s*(.*?)\s*</loc>", text, re.I | re.S)
+        if "<sitemapindex" in text.lower():
+            queue += locs
+        else:
+            found += locs
+    return found
+
+
 def embed_hosts(html):
     hosts = set()
     for m in re.finditer(r"(?:<iframe[^>]+src|data-embed|data-iframe)\s*=\s*[\"'][^\"']*?"
@@ -228,6 +275,8 @@ def fingerprint(client, origin):
     watch, dl = classify_links(html, r.url)
     m = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
     lang = re.search(r"<html[^>]+lang=[\"']?([\w-]+)", html, re.I)
+    smap = sitemap_urls(client, r.url)
+    smap_media = [u for u in smap if SITEMAP_MEDIA_RE.search(u)]
     fp.update(
         ok=True,
         title=clean(m.group(1), 80) if m else "",
@@ -238,6 +287,8 @@ def fingerprint(client, origin):
         sample_watch=watch[:5], sample_download=dl[:3],
         embeds=embed_hosts(html),
         video_hosts=known_hosts(html),
+        media_hints=media_hints(html),
+        sitemap={"total": len(smap), "media": len(smap_media), "sample": smap_media[:5]},
         episode_links=sum(1 for w in watch if EPISODE_RE.search(w["url"] + " " + w["text"])),
         parked=bool(PARKED_RE.search(html[:20000])) or (len(watch) + len(dl) == 0 and len(html) < 3000),
         moved=host_of(r.url) != host_of(origin),
@@ -259,7 +310,8 @@ def score(fp):
     so forums, quote sites and directories never make it into the bundle."""
     if not fp.get("ok") or fp.get("parked"):
         return 0
-    video = bool(fp.get("video_hosts")) or fp.get("episode_links", 0) >= 2
+    video = (bool(fp.get("video_hosts")) or fp.get("episode_links", 0) >= 2
+             or bool(fp.get("media_hints")) or bool((fp.get("sitemap") or {}).get("media")))
     if not video:
         return 1 if fp.get("watch_links") else 0
     s = 2
@@ -267,6 +319,7 @@ def score(fp):
     s += 1 if fp.get("download_links") else 0
     s += 2 if fp.get("embeds") else 0
     s += 1 if fp.get("episode_links", 0) >= 5 else 0
+    s += 1 if (fp.get("sitemap") or {}).get("media") else 0
     return s
 
 
@@ -333,6 +386,13 @@ def sample_pages(client, fp, query, log=print):
     watch = sorted(watch, key=lambda w: -urlsplit(w["url"]).path.count("/"))
     r = grab("watch", watch[0]["url"]) if watch else None
     if r is not None:
+        # the player page is often on another host (mangomolo, vidsrc...): it tells us
+        # which adapter a template needs, even when the watch page has no iframe itself.
+        emb = re.search(r"<iframe\b[^>]*\bsrc=[\"']([^\"']+)", r.text, re.I)
+        if not emb:
+            emb = re.search(r"data-embed(?:-url)?=[\"']([^\"']+)", r.text, re.I)
+        if emb:
+            grab("player", urljoin(r.url, unescape(emb.group(1))))
         _, dl = classify_links(r.text, r.url)
         dl = [d for d in dl if d["same_site"]] or dl
         if dl:

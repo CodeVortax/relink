@@ -44,27 +44,31 @@ def need_ytdlp():
     return cmd
 
 
-def build_args(url, quality, outdir, dry=False):
+def build_args(url, quality, outdir, dry=False, cookie=None, extra=()):
     """Arguments after the yt-dlp command itself."""
     if dry:
-        return ["-g", "-f", FORMATS.get(quality, FORMATS["best"]), "--no-playlist", url]
-    return [
-        "-f", FORMATS.get(quality, FORMATS["best"]),
-        "-c",                                    # continue .part files
-        "--no-playlist",
-        "--retries", "infinite",
-        "--fragment-retries", "infinite",
-        "--socket-timeout", "30",
-        "--merge-output-format", "mp4",
-        "--newline",
-        "-o", os.path.join(str(outdir), "%(title).150B [%(id)s].%(ext)s"),
-        url,
-    ]
+        args = ["-g", "-f", FORMATS.get(quality, FORMATS["best"]), "--no-playlist", url]
+    else:
+        args = [
+            "-f", FORMATS.get(quality, FORMATS["best"]),
+            "-c",                                    # continue .part files
+            "--no-playlist",
+            "--retries", "infinite",
+            "--fragment-retries", "infinite",
+            "--socket-timeout", "30",
+            "--merge-output-format", "mp4",
+            "--newline",
+            "-o", os.path.join(str(outdir), "%(title).150B [%(id)s].%(ext)s"),
+            url,
+        ]
+    if cookie:
+        args = ["--add-header", f"Cookie: {cookie}"] + args
+    return args + list(extra)
 
 
-def run(url, quality, outdir, dry=False):
+def run(url, quality, outdir, dry=False, cookie=None, extra=()):
     """Run yt-dlp, output goes straight to the terminal. Returns its exit code."""
-    cmd = need_ytdlp() + build_args(url, quality, outdir, dry)
+    cmd = need_ytdlp() + build_args(url, quality, outdir, dry, cookie, extra)
     try:
         return subprocess.call(cmd)
     except KeyboardInterrupt:

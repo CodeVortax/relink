@@ -104,6 +104,9 @@ If no template matches a URL, relink hands it to yt-dlp, with settings for a bad
 pip install yt-dlp && pkg install -y ffmpeg      # once
 relink get https://www.youtube.com/watch?v=...   # no template: uses yt-dlp
 relink get <url> --ytdlp                         # force yt-dlp even if a template matches
+relink get <url> --fallback-ytdlp                # try the template, else yt-dlp
+relink get <url> --cookie "cf_clearance=..."     # cookie is passed to yt-dlp too
+relink get <url> --ytdlp-args "--embed-subs"     # extra yt-dlp arguments
 ```
 
 ## Web search API: `relink web`
@@ -137,6 +140,10 @@ relink discover --site https://some-site.tv --urls sites.txt     # skip search, 
 It searches with the web API above (Google, DuckDuckGo, Bing; `--engine` picks), fingerprints every site
 (CMS and theme, search form, watch/download links, embed hosts, Cloudflare) and groups sites
 with the same theme into a **family**: one template usually covers the whole family.
+It also reads each site's `robots.txt` / `sitemap.xml` (episode pages are often listed
+there even when the home page is empty and search engines ignore the site), notices HLS
+players (`m3u8`) even without an iframe, and samples the embedded player page, not only
+the watch page.
 For the best sites it saves trimmed sample pages (home, search, watch, download) into
 `relink-discover/relink-discover.tar.gz` (usually well under 100 KB) with `report.md`.
 Results are saved after each site, so re-running continues where it stopped.
@@ -162,6 +169,8 @@ Then write the steps in `templates/<site>.yml`. `templates/mycima.yml` is the wo
 - [x] More templates: direct media links, archive.org, Noorplay; `relink sites`, `relink batch`, `--json`
 - [x] HLS (`.m3u8`) downloads with per-segment resume (`relink/hls.py`)
 - [x] RTL-friendly output for Arabic/Hebrew terminals (`--rtl`, `RELINK_RTL=1`, auto locale)
+- [x] discover reads sitemaps, detects HLS players, samples player pages
+- [x] yt-dlp passthrough: cookies, extra arguments, `--fallback-ytdlp`
 - [ ] Adapters for the other hosts (mixdrop, abstream, minochinos, hgcloud, bysebuho)
 - [ ] Site analyzer that drafts a template from a family's bundle
 

@@ -27,8 +27,10 @@ HOME = """<html lang="ar"><head><title>موقع مسلسلات</title>
 <script>var big = "%s";</script>
 <script>player({file: "x.m3u8"});</script></body></html>""" % ("x" * 5000)
 
-WATCH = """<html><body><iframe src="https://mixdrop.co/e/abc"></iframe>
+WATCH = """<html><body><iframe src="/embed/abc"></iframe>
 <a href="/dl/abc">تحميل الحلقة</a></body></html>"""
+
+PLAYER = """<html><body><script>player({file: "https://cdn.example/x.m3u8?t=1"});</script></body></html>"""
 
 DL = "<html><body><form action='/go' method='post'><input type='hidden' name='id' value='1'>" \
      "<input type='submit'></form></body></html>"
@@ -49,6 +51,13 @@ def start_site(theme="cimaclub"):
                 body = SEARCH
             elif p == "/":
                 body = home
+            elif p == "/robots.txt":
+                body = "User-agent: *\nSitemap: /sitemap.xml\n"
+            elif p == "/sitemap.xml":
+                body = ("<urlset><url><loc>/watch/1</loc></url>"
+                        "<url><loc>/files/a.mp4</loc></url></urlset>")
+            elif p.startswith("/embed/"):
+                body = PLAYER
             elif p.startswith("/series/"):
                 body = WATCH
             elif p.startswith("/dl/"):
@@ -138,6 +147,9 @@ class Discovery(unittest.TestCase):
         self.assertEqual(fp["search"]["param"], "s")
         self.assertEqual(fp["watch_links"], 3)
         self.assertGreaterEqual(fp["score"], 5)
+        self.assertIn("m3u8", fp["media_hints"])
+        self.assertEqual(fp["sitemap"]["total"], 2)
+        self.assertEqual(fp["sitemap"]["media"], 2)
 
     def test_unreachable_site_is_reported_not_fatal(self):
         fp = discover.fingerprint(Client(retries=1, timeout=2, sleep=lambda s: None),
@@ -157,7 +169,8 @@ class Discovery(unittest.TestCase):
             names = tar.getnames()
             self.assertIn("report.md", names)
             key = discover.site_key(self.o1)
-            for part in ("info.json", "home.html", "search.html", "watch.html", "download.html"):
+            for part in ("info.json", "home.html", "search.html", "watch.html", "download.html",
+                         "player.html"):
                 self.assertIn(f"{key}/{part}", names)
             info = json.load(tar.extractfile(f"{key}/info.json"))
             self.assertEqual(info["family"], "wordpress:cimaclub")
@@ -210,6 +223,31 @@ class Generic(unittest.TestCase):
         a = self.args()
         self.assertIn("-g", a.split())
         self.assertIn("480", a)
+
+    def test_cookie_and_extra_args_are_passed(self):
+        code = cli.main(["get", "https://example.org/v", "--out", str(self.out),
+                         "--cookie", "cf_clearance=abc",
+                         "--ytdlp-args", "--embed-subs --write-info-json"])
+        self.assertEqual(code, 0)
+        self.assertIn("Cookie: cf_clearance=abc", self.args())
+        a = self.args().split()
+        self.assertIn("--embed-subs", a)
+        self.assertIn("--write-info-json", a)
+
+    def test_fallback_to_ytdlp_when_template_fails(self):
+        tdir = Path(self.tmp) / "templates"
+        tdir.mkdir()
+        (tdir / "fail.yml").write_text(
+            "name: fail\nmatch: '^https?://fail\\.test/(?P<id>\\w+)$'\n"
+            "servers:\n  steps:\n    - server: {name: x, embed: 'https://x/'}\n"
+            "hosts:\n  x:\n    steps:\n      - find: {regex: NOPE}\n    result: '{direct}'\n",
+            encoding="utf-8")
+        url = "https://fail.test/abc"
+        self.assertEqual(cli.main(["get", url, "--out", str(self.out)]), 1)
+        self.assertFalse((Path(self.tmp) / "args.txt").exists())
+        self.assertEqual(cli.main(["get", url, "--out", str(self.out),
+                                   "--fallback-ytdlp"]), 0)
+        self.assertIn("infinite", self.args())
 
     def test_failure_is_kept_and_resume_retries_it(self):
         os.environ["FAKE_EXIT"] = "1"

@@ -1,6 +1,7 @@
 """relink command line."""
 import argparse
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -20,6 +21,11 @@ def rtl_arg(p):
     """--rtl / --no-rtl on a subcommand (default: auto, see relink/text.py)."""
     p.add_argument("--rtl", action=argparse.BooleanOptionalAction, default=None,
                    help="RTL-friendly output for Arabic/Hebrew titles (default: auto)")
+
+
+def extra_args(text):
+    """Extra yt-dlp arguments from one string, shell-style: '--embed-subs --write-info-json'."""
+    return tuple(shlex.split(text)) if text else ()
 
 
 def make_engine(tpl, cookie=None, retries=None):
@@ -47,11 +53,11 @@ def pick_dest(out, filename):
     return d / filename
 
 
-def do_generic(url, quality, out, dry):
+def do_generic(url, quality, out, dry, cookie=None, extra=()):
     """No template for this site: let yt-dlp do it (resumes, retries forever)."""
     generic.need_ytdlp()
     if dry:
-        return generic.run(url, quality, ".", dry=True)
+        return generic.run(url, quality, ".", dry=True, cookie=cookie, extra=extra)
     outdir = Path(out).expanduser() if out else default_outdir()
     outdir.mkdir(parents=True, exist_ok=True)
     jid = jobs.job_id(url, quality)
@@ -59,7 +65,7 @@ def do_generic(url, quality, out, dry):
            "dest": str(outdir), "title": url, "status": "downloading"}
     jobs.save(job)
     log("no template for this site, using yt-dlp (generic mode)")
-    code = generic.run(url, quality, outdir)
+    code = generic.run(url, quality, outdir, cookie=cookie, extra=extra)
     job["status"] = "done" if code == 0 else ("paused" if code == 130 else "failed")
     jobs.save(job)
     if code == 130:
@@ -68,13 +74,20 @@ def do_generic(url, quality, out, dry):
 
 
 def do_get(url, quality="best", server=None, out=None, dry=False, cookie=None, retries=None,
-           ytdlp=False, json_out=False, progress=True):
+           ytdlp=False, json_out=False, progress=True, fallback=False, ytdlp_args=()):
+    extra = tuple(ytdlp_args or ())
     tpl = None if ytdlp else find_template(url, load_templates())
     if not tpl:
-        return do_generic(url, quality, out, dry)
+        return do_generic(url, quality, out, dry, cookie, extra)
     eng = make_engine(tpl, cookie, retries)
     log(f"site: {tpl.name}")
-    resolved = eng.resolve(tpl, url, server, quality)
+    try:
+        resolved = eng.resolve(tpl, url, server, quality)
+    except (ResolveError, NetError) as e:
+        if not fallback:
+            raise
+        log(f"template failed ({e}); falling back to yt-dlp")
+        return do_generic(url, quality, out, dry, cookie, extra)
     title = text.out(resolved.title) if resolved.title else resolved.filename
     log(f"{title}\n  server: {resolved.server}   "
         f"quality: {resolved.label or quality}")
@@ -135,7 +148,7 @@ def do_get(url, quality="best", server=None, out=None, dry=False, cookie=None, r
 
 def cmd_get(a):
     return do_get(a.url, a.quality, a.server, a.out, a.dry, a.cookie, a.retries, a.ytdlp,
-                  a.json, not a.no_progress)
+                  a.json, not a.no_progress, a.fallback_ytdlp, extra_args(a.ytdlp_args))
 
 
 def cmd_batch(a):
@@ -153,7 +166,8 @@ def cmd_batch(a):
         log(f"--- [{i}/{len(urls)}] {url}")
         try:
             code |= do_get(url, a.quality, a.server, a.out, a.dry, a.cookie, a.retries,
-                           a.ytdlp, a.json, not a.no_progress)
+                           a.ytdlp, a.json, not a.no_progress, a.fallback_ytdlp,
+                           extra_args(a.ytdlp_args))
         except (DownloadError, ResolveError, NetError, hls.HlsError) as e:
             log(f"failed: {e}")
             code = 1
@@ -291,7 +305,7 @@ def cmd_resume(a):
         log(f"--- resuming {Path(j['dest']).name}")
         try:
             code |= do_get(j["url"], j["quality"], j.get("server"), j["dest"], cookie=a.cookie,
-                           ytdlp=j.get("engine") == "ytdlp")
+                           ytdlp=j.get("engine") == "ytdlp", fallback=a.fallback_ytdlp)
         except (DownloadError, ResolveError, NetError, hls.HlsError) as e:
             log(f"failed: {e}")
             code = 1
@@ -312,6 +326,9 @@ def main(argv=None):
     g.add_argument("--cookie", help="e.g. 'cf_clearance=...' if the site shows a challenge")
     g.add_argument("--retries", type=int)
     g.add_argument("--ytdlp", action="store_true", help="skip templates, use yt-dlp for this URL")
+    g.add_argument("--fallback-ytdlp", action="store_true",
+                   help="if the template fails, try yt-dlp instead of stopping")
+    g.add_argument("--ytdlp-args", help="extra yt-dlp arguments, e.g. '--embed-subs'")
     g.add_argument("--json", action="store_true", help="print the resolved link info as JSON")
     g.add_argument("--no-progress", action="store_true", help="no live progress line")
     rtl_arg(g)
@@ -326,6 +343,8 @@ def main(argv=None):
     b.add_argument("--cookie")
     b.add_argument("--retries", type=int)
     b.add_argument("--ytdlp", action="store_true")
+    b.add_argument("--fallback-ytdlp", action="store_true")
+    b.add_argument("--ytdlp-args")
     b.add_argument("--json", action="store_true")
     b.add_argument("--no-progress", action="store_true")
     rtl_arg(b)
@@ -384,6 +403,7 @@ def main(argv=None):
     lp.set_defaults(fn=cmd_list)
     r = sub.add_parser("resume", help="continue unfinished jobs")
     r.add_argument("--cookie")
+    r.add_argument("--fallback-ytdlp", action="store_true")
     rtl_arg(r)
     r.set_defaults(fn=cmd_resume)
 
