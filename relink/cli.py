@@ -1,6 +1,7 @@
 """relink command line."""
 import argparse
 import json
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 from . import __version__, discover, generic, hls, jobs, search_api, text
 from .download import DownloadError, download, human
 from .engine import Engine, ResolveError, TemplateError, find_template, load_templates
-from .net import Blocked, Client, NetError, cookies_from_file
+from .net import Blocked, Client, NetError, cookies_from_file, detect_protection
 
 MEDIA_EXT = {".mp4", ".mkv", ".webm", ".ts", ".avi"}
 
@@ -191,6 +192,44 @@ def cmd_batch(a):
             log("\nstopped")
             return 130
     return code
+
+
+def cmd_check(a):
+    """Analyze one URL the way discover does: protection, search, links, embeds, sitemap."""
+    client = Client(timeout=25, retries=2, cookie=cookie_header(a.cookie, a.cookies, a.url),
+                    user_agent=a.user_agent)
+    print(f"url: {a.url}")
+    try:
+        r = client.request(a.url)
+    except Blocked as e:
+        print(f"blocked: {e.vendor or 'anti-bot'} challenge")
+        print(f"protection: {e.vendor or 'unknown'}")
+        return 1
+    except NetError as e:
+        print(f"unreachable: {e}")
+        return 1
+    html = r.text
+    title = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
+    watch, dl = discover.classify_links(html, r.url)
+    sitemap = discover.sitemap_urls(client, r.url)
+    media_urls = [u for u in sitemap if discover.SITEMAP_MEDIA_RE.search(u)]
+    server = r.headers.get("Server") if r.headers else ""
+    search = discover.find_search_form(html, r.url)
+    print(f"final: {r.url}")
+    print(f"status: {r.status}  {len(r.text)} bytes  server: {server or '-'}")
+    print(f"title: {text.out(discover.clean(title.group(1), 90)) if title else '-'}")
+    print(f"protection: {detect_protection(r.body, r.headers) or '-'}")
+    if search:
+        print(f"search: {search['action']} ({search['method']} {search['param']})")
+    else:
+        print("search: -")
+    print(f"links: {len(watch)} watch, {len(dl)} download")
+    print(f"embeds: {', '.join(discover.embed_hosts(html)) or '-'}")
+    print(f"media: {', '.join(discover.media_hints(html)) or '-'}")
+    print(f"sitemap: {len(sitemap)} urls, {len(media_urls)} media-ish")
+    for u in media_urls[:5]:
+        print(f"  {u}")
+    return 0
 
 
 def cmd_sites(a):
@@ -379,6 +418,13 @@ def main(argv=None):
     t = sub.add_parser("sites", help="list the site templates")
     t.add_argument("--json", action="store_true")
     t.set_defaults(fn=cmd_sites)
+
+    c = sub.add_parser("check", help="analyze one URL: protection, search, links, embeds, sitemap")
+    c.add_argument("url")
+    c.add_argument("--cookie")
+    net_arg(c)
+    rtl_arg(c)
+    c.set_defaults(fn=cmd_check)
 
     s = sub.add_parser("servers", help="list the servers of a page")
     s.add_argument("url")

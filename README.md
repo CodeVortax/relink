@@ -49,6 +49,7 @@ pip install -e .          # installs pyyaml and the `relink` command
 
 ```bash
 relink sites                              # list the templates and the hosts they know
+relink check https://some-site.tv          # analyze one URL: protection, search, links, embeds, sitemap
 relink search the mentalist               # small search API (episodes)
 relink search --all love                  # search every template that has search
 relink servers <episode-url>              # servers on a page and which have an adapter
@@ -64,11 +65,13 @@ relink list                               # jobs and progress
 relink resume                             # continue unfinished jobs
 ```
 
-If a site shows a Cloudflare challenge, give relink the browser's cookies and the same
+If a site shows an anti-bot challenge, give relink the browser's cookies and the same
 User-Agent: `--cookies cookies.txt` (Netscape `cookies.txt` or a JSON export from
 Cookie-Editor), or `--cookie "cf_clearance=..." --user-agent "Mozilla/5.0 ..."`.
-Cloudflare ties `cf_clearance` to the browser's User-Agent, so a mismatch still gets the
-challenge. The same flags work on `get`, `batch`, `servers`, `search`, `web`, `discover`
+It recognises Cloudflare, DDoS-Guard, Sucuri, Imperva/Incapsula, Akamai, DataDome,
+PerimeterX, Kasada and Vercel, and says which cookie each one wants.
+`relink check URL` shows what a site answers before you start.
+The same flags work on `get`, `batch`, `servers`, `search`, `web`, `discover`
 and `resume`.
 
 ## Arabic / RTL terminals
@@ -179,6 +182,7 @@ Then write the steps in `templates/<site>.yml`. `templates/mycima.yml` is the wo
 - [x] discover reads sitemaps, detects HLS players, samples player pages
 - [x] yt-dlp passthrough: cookies, extra arguments, `--fallback-ytdlp`
 - [x] Cloudflare-aware client: challenge detection, cookie files, User-Agent override
+- [x] Anti-bot analysis: `relink check`, vendors (DDoS-Guard, Sucuri, Imperva, Akamai, DataDome, PerimeterX, Kasada, Vercel)
 - [ ] Adapters for the other hosts (mixdrop, abstream, minochinos, hgcloud, bysebuho)
 - [ ] Site analyzer that drafts a template from a family's bundle
 

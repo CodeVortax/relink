@@ -15,14 +15,99 @@ UA = ("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
 
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
-# what a Cloudflare (or similar) challenge page says; cf_clearance alone is not enough
-CHALLENGE_MARKS = (b"Just a moment", b"cf-chl", b"_cf_chl_opt", b"cf-mitigated",
+# anti-bot systems: what their challenge pages say. "strong" marks are specific enough
+# to mean a challenge even when the status is 200 (some shields answer with a JS page).
+PROTECTIONS = {
+    "cloudflare": {
+        "marks": (b"Just a moment", b"cf-chl", b"_cf_chl_opt", b"cf-mitigated",
                   b"challenge-platform", b"Attention Required", b"Enable JavaScript and cookies",
-                  b"Checking your browser", b"Verify you are human")
+                  b"Checking your browser", b"Verify you are human", b"cf_clearance"),
+        "strong": (b"Just a moment", b"cf-chl", b"_cf_chl_opt", b"challenge-platform",
+                   b"Attention Required"),
+        "advice": "export the cookies (cf_clearance) and pass your browser User-Agent",
+    },
+    "ddos-guard": {
+        "marks": (b"ddos-guard", b"__ddg1_", b"__ddg2_", b"Checking your browser before accessing"),
+        "strong": (b"__ddg1_", b"ddos-guard.net"),
+        "advice": "pass the __ddg1_/__ddg2_ cookies (or open the site once in a browser)",
+    },
+    "sucuri": {
+        "marks": (b"sucuri_cloudproxy", b"Sucuri WebSite Firewall", b"Access Denied - Sucuri",
+                  b"sucuri"),
+        "strong": (b"Sucuri WebSite Firewall",),
+        "advice": "pass the sucuri_cloudproxy cookies",
+    },
+    "imperva": {
+        "marks": (b"_Incapsula_Resource", b"Incapsula incident ID", b"incap_ses", b"visid_incap"),
+        "strong": (b"_Incapsula_Resource", b"Incapsula incident ID"),
+        "advice": "pass the incap_ses_*/visid_incap_* cookies and the browser User-Agent",
+    },
+    "akamai": {
+        "marks": (b"ak_bmsc", b"bm_sz", b"_abck", b"Access Denied</title>", b"Reference #"),
+        "strong": (b"Reference #", b"_abck"),
+        "advice": "pass the _abck/bm_sz cookies and the browser User-Agent",
+    },
+    "datadome": {
+        "marks": (b"datadome", b"captcha-delivery.com", b"geo.captcha-delivery"),
+        "strong": (b"captcha-delivery.com",),
+        "advice": "pass the datadome cookie and the browser User-Agent",
+    },
+    "perimeterx": {
+        "marks": (b"px-captcha", b"perimeterx", b"_px3", b"_px2", b"_pxhd"),
+        "strong": (b"px-captcha",),
+        "advice": "pass the _px* cookies and the browser User-Agent",
+    },
+    "kasada": {
+        "marks": (b"kpsdk", b"Kasada"),
+        "strong": (b"kpsdk",),
+        "advice": "needs the browser's JavaScript: try --ytdlp or a browser",
+    },
+    "vercel": {
+        "marks": (b"Vercel Security Checkpoint", b"_vcrcs"),
+        "strong": (b"Vercel Security Checkpoint",),
+        "advice": "pass the _vcrcs cookie and the browser User-Agent",
+    },
+    "recaptcha": {
+        "marks": (b"g-recaptcha", b"recaptcha/api"),
+        "strong": (),
+        "advice": "a captcha: solve it in the browser",
+    },
+    "hcaptcha": {
+        "marks": (b"h-captcha", b"hcaptcha.com"),
+        "strong": (),
+        "advice": "a captcha: solve it in the browser",
+    },
+}
+BLOCK_STATUS = {401, 403, 405, 429, 503}
 
 
-def challenge(status, raw):
-    return status in (403, 429, 503) and any(m in raw[:20000] for m in CHALLENGE_MARKS)
+def _haystack(raw, headers=None):
+    hay = (raw or b"")[:20000].lower()
+    if headers is not None:
+        hay += b"\n" + str(headers).lower().encode("utf-8", "replace")
+    return hay
+
+
+def detect_protection(raw=b"", headers=None):
+    """Name of the anti-bot system (cloudflare, ddos-guard, ...) or None."""
+    hay = _haystack(raw, headers)
+    for name, p in PROTECTIONS.items():
+        if any(m.lower() in hay for m in p["marks"]):
+            return name
+    return None
+
+
+def challenge(status, raw, headers=None):
+    """True when this reply is a bot challenge, not the page."""
+    vendor = detect_protection(raw, headers)
+    if vendor is None or vendor in ("recaptcha", "hcaptcha"):
+        return False
+    if status in BLOCK_STATUS:
+        return True
+    if status != 200:                 # a 404/500 page that mentions a shield is not one
+        return False
+    hay = _haystack(raw, headers)
+    return any(m.lower() in hay for m in PROTECTIONS[vendor]["strong"])
 
 
 def cookies_from_file(path, url=None):
@@ -64,7 +149,11 @@ class NetError(Exception):
 
 
 class Blocked(NetError):
-    """The site answered with a Cloudflare challenge instead of the page."""
+    """The site answered with an anti-bot challenge instead of the page."""
+
+    def __init__(self, message, vendor=None):
+        super().__init__(message)
+        self.vendor = vendor
 
 
 def safe_url(url):
@@ -129,12 +218,13 @@ class Client:
                     out = Response(status, resp.geturl(), resp.headers, raw)
                 finally:
                     resp.close()               # an HTTPError keeps its socket open too
-                if challenge(status, raw):
+                if challenge(status, raw, resp.headers):
+                    vendor = detect_protection(raw, resp.headers)
+                    advice = PROTECTIONS.get(vendor, {}).get("advice", "open the site in a browser")
                     raise Blocked(
-                        "Cloudflare challenge. Open the site in your browser, export the cookies "
-                        "(or copy cf_clearance) and pass them:  --cookie 'cf_clearance=...'  or "
-                        "--cookies cookies.txt  (the User-Agent must match the browser: "
-                        "--user-agent '...')")
+                        f"{vendor or 'anti-bot'} challenge. To get inside: {advice}. "
+                        "Use --cookies cookies.txt (Netscape or JSON export), --cookie 'k=v', "
+                        "and --user-agent 'the browser UA'", vendor)
                 if status in RETRY_STATUS and attempt < self.retries:
                     last = f"HTTP {status}"
                     self.log(f"  {url}: HTTP {status}, retrying")

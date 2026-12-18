@@ -260,8 +260,8 @@ def fingerprint(client, origin):
     fp = {"origin": origin, "ok": False}
     try:
         r = client.request(origin + "/")
-    except Blocked:
-        fp.update(error="cloudflare challenge", challenge=True)
+    except Blocked as e:
+        fp.update(error=f"{e.vendor or 'bot'} challenge", challenge=True, protection=e.vendor)
         return fp
     except NetError as e:
         fp.update(error=str(e)[:120])

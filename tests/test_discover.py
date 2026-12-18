@@ -1,6 +1,8 @@
 """Offline tests for generic mode (yt-dlp fallback) and site discovery.
 Run:  python -m unittest discover -s tests -v
 """
+import contextlib
+import io
 import json
 import os
 import stat
@@ -189,6 +191,17 @@ class Discovery(unittest.TestCase):
         logs = []
         discover.run(Client(retries=1, timeout=5), out, sites=[self.o1], log=logs.append)
         self.assertFalse([m for m in logs if "studying" in m])
+
+    def test_check_command_analyzes_a_site(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = cli.main(["check", self.o1])
+        self.assertEqual(code, 0)
+        out = buf.getvalue()
+        self.assertIn("status: 200", out)
+        self.assertIn("search: http://127.0.0.1", out)
+        self.assertIn("links: 3 watch", out)
+        self.assertIn("sitemap: 2 urls, 2 media-ish", out)
 
 
 class Generic(unittest.TestCase):
