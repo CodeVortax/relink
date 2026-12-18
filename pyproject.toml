@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "relink"
-version = "0.7.0"
+version = "0.8.0"
 description = "Download from sites that only give temporary links: template-driven, resumable, refreshes dead links."
 readme = "README.md"
 requires-python = ">=3.9"

@@ -6,7 +6,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import __version__, discover, generic, hls, jobs, search_api, text
+from . import __version__, discover, generic, hls, jobs, search_api, text, webui
 from .download import DownloadError, download, human
 from .engine import Engine, ResolveError, TemplateError, find_template, load_templates
 from .net import Blocked, Client, NetError, cookies_from_file, detect_protection
@@ -321,6 +321,17 @@ def cmd_web(a):
     return 0 if out["results"] else 1
 
 
+def cmd_serve(a):
+    api = webui.Api(cookie=cookie_header(a.cookie, a.cookies), user_agent=a.user_agent, log=log)
+    srv = webui.make_server(a.port, a.host, api)
+    log(f"relink web UI on http://{a.host}:{a.port}/  (Ctrl-C to stop)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        log("\nstopped")
+    return 0
+
+
 def cmd_discover(a):
     queries = list(a.query)
     for t in a.title or []:
@@ -458,6 +469,14 @@ def main(argv=None):
     rtl_arg(w)
     net_arg(w)
     w.set_defaults(fn=cmd_web)
+
+    v = sub.add_parser("serve", help="local web UI: search the sites, then stream or download")
+    v.add_argument("--port", type=int, default=8765)
+    v.add_argument("--host", default="127.0.0.1")
+    v.add_argument("--cookie")
+    net_arg(v)
+    rtl_arg(v)
+    v.set_defaults(fn=cmd_serve)
 
     d = sub.add_parser("discover", help="find and study sites so templates can be written")
     d.add_argument("query", nargs="*", help="search words, e.g. 'watch series online free'")

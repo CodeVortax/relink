@@ -61,6 +61,7 @@ relink get <url> --no-progress            # quiet progress line
 relink get <url> --cookies cookies.txt    # browser cookies (Cloudflare, logins)
 relink get <url> --user-agent "Mozilla/5.0 ..."
 relink batch urls.txt                    # every URL in a file, one per line (# comments)
+relink serve                             # local web UI: search, providers, stream/download
 relink list                               # jobs and progress
 relink resume                             # continue unfinished jobs
 ```
@@ -136,6 +137,22 @@ From Python: `from relink.search_api import search; search("query", ["google", "
 Engines change their pages and block scripts now and then: each has its own parser plus a
 generic fallback, but expect Google in particular to refuse some networks.
 
+## Web UI: `relink serve`
+
+A small page for the sites you already have templates for:
+
+```bash
+relink serve --port 8765
+```
+
+Open http://127.0.0.1:8765/ (phone or desktop). Type a query: it searches every template
+with `search` and lists what the sites return. Click a result: relink reads the page and
+shows the **providers** (servers, supported ones in green), then for each one a
+**Show** button (inline player / HLS playlist), a **Download** button and copy-link.
+Downloads go through relink, so cookies, referer and HLS segments are handled.
+It is local-only by default (`--host 0.0.0.0` if you really want to expose it) and takes
+`--cookie`, `--cookies` and `--user-agent` like the other commands.
+
 ## Finding more sites: `relink discover`
 
 Search for sites, study each one, group the clones, and pack a small bundle to send back
@@ -183,6 +200,7 @@ Then write the steps in `templates/<site>.yml`. `templates/mycima.yml` is the wo
 - [x] yt-dlp passthrough: cookies, extra arguments, `--fallback-ytdlp`
 - [x] Cloudflare-aware client: challenge detection, cookie files, User-Agent override
 - [x] Anti-bot analysis: `relink check`, vendors (DDoS-Guard, Sucuri, Imperva, Akamai, DataDome, PerimeterX, Kasada, Vercel)
+- [x] Local web UI: `relink serve` (search the sites, providers, stream and download)
 - [ ] Adapters for the other hosts (mixdrop, abstream, minochinos, hgcloud, bysebuho)
 - [ ] Site analyzer that drafts a template from a family's bundle
 
